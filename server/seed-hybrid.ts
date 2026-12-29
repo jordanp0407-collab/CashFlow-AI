@@ -1,0 +1,51 @@
+import type { SeedCore } from './seed-core';
+
+const hybrid = 'Hybrid';
+
+export const HYBRID_SEEDS: SeedCore[] = [
+  {
+    id: 'hybrid-officiant-directory', name: 'Lead-Gen Directory & Paid Listing Site for Independent Wedding Officiants', category: hybrid,
+    businessTypes: ['Online', 'Lead generation', 'Marketplace', 'Subscription business'], description: 'A local directory where couples compare independent wedding officiants, request quotes and book, while officiants pay for a featured listing and verified inquiries.',
+    businessModel: 'Freemium listings with paid leads and featured placement', industry: 'Wedding services marketplace',
+    targetCustomer: 'Independent wedding officiants and couples planning small ceremonies in one region', customerSegment: 'Both',
+    customerProblem: 'Couples struggle to compare officiants by style, travel area and price. New officiants rely on word of mouth and social media.',
+    solution: 'A niche directory with detailed profiles, inquiry forms, an officiant dashboard and a paid featured tier after the free listing proves value.',
+    usp: 'Focused on independent officiants for small ceremonies rather than a giant wedding marketplace. Leads are tracked and never sold twice.',
+    price: 49, priceLabel: '$49–$149/mo featured listing', startupCost: 350, monthlyOverhead: 110,
+    revenueLow: 1800, revenueHigh: 5500, profitLow: 1400, profitHigh: 4600, automation: 78, leverage: 68, scalability: 88,
+    recurring: 85, demand: 64, competition: 48, launchDays: 21, sustainability: 66, ownerHours: 7, risk: 'High', skill: 'Beginner',
+    timeToProfit: '3–6 months', acquisition: 'Recruit 25 officiants with free profiles, then drive couple traffic through local wedding planning content.',
+    competitionLevel: 'High', demandSummary: 'Two-sided marketplace demand is unproven. Start with one region and do not build paid features before officiants receive inquiries.',
+    aov: 49, variableCostPct: 0.08, fulfillmentCostPct: 0.1, salesVolume: 8, customers: 14, acquisitionCost: 60, churnPct: 8, growthPct: 9, yearRound: false, lowMaintenance: false, lowCac: false,
+  },
+  {
+    id: 'hybrid-ergonomics-affiliate', name: 'Affiliate Content Site for Home-Office Ergonomics', category: hybrid,
+    businessTypes: ['Online', 'Affiliate marketing', 'Digital products', 'Lead generation'], description: 'An independent review site that tests and explains home-office chairs, desks and lighting, earning affiliate commissions and selling one low-cost setup guide.',
+    businessModel: 'Affiliate commissions plus a paid setup guide', industry: 'Home-office product media',
+    targetCustomer: 'Remote workers and small business owners setting up a home office on a budget', customerSegment: 'B2C',
+    customerProblem: 'Buying guides are often sponsored or generic. Buyers want clear comparisons based on real use, measurements and return policies.',
+    solution: 'In-depth reviews, comparison tables, a free ergonomics checklist and a paid workspace setup guide. Affiliate links are disclosed.',
+    usp: 'Transparent testing notes, disclosed affiliate relationships and a narrow home-office category with recurring seasonal updates.',
+    price: 0, priceLabel: 'Affiliate commissions + $27 guide', billingFrequency: 'Commission and one-time guide', startupCost: 250, monthlyOverhead: 80,
+    revenueLow: 1000, revenueHigh: 5000, profitLow: 800, profitHigh: 4300, automation: 72, leverage: 62, scalability: 86,
+    recurring: 45, demand: 72, competition: 35, launchDays: 30, sustainability: 58, ownerHours: 10, risk: 'High', skill: 'Beginner',
+    timeToProfit: '4–9 months', acquisition: 'Publish ten useful comparison pages, build an email list and earn traffic through search and community answers.',
+    competitionLevel: 'High', demandSummary: 'Large established review sites dominate. This model needs strong differentiation and takes months to gain traffic.',
+    tierPrice: 19, aov: 42, variableCostPct: 0.05, fulfillmentCostPct: 0, salesVolume: 38, customers: 0, acquisitionCost: 20, churnPct: 0, growthPct: 7, lowMaintenance: false, lowCac: false, fastRoi: false,
+  },
+  {
+    id: 'hybrid-classpass-coworking', name: 'B2B Class-Pass Marketplace for Independent Pottery Studios', category: hybrid,
+    businessTypes: ['Online', 'Marketplace', 'Local', 'Hybrid business'], description: 'A marketplace that sells monthly pottery class passes for independent studios, filling weekday morning seats and handling waitlists and reminders.',
+    businessModel: 'Marketplace commission and studio software fee', industry: 'Creative class marketplace',
+    targetCustomer: 'Independent pottery studios with 4–20 wheels and remote workers seeking daytime classes', customerSegment: 'Both',
+    customerProblem: 'Studios have empty weekday seats, while students struggle to find and book consistent class times across multiple studios.',
+    solution: 'A shared booking page, waitlist automation, class reminders and a monthly pass accepted by several studios. The platform takes a fee per booking.',
+    usp: 'A pass that works across studios in one city, plus demand reporting that helps owners fill off-peak classes.',
+    price: 0, priceLabel: '10% booking fee + $39/mo studio plan', billingFrequency: 'Commission plus monthly software fee', startupCost: 2800, monthlyOverhead: 310,
+    revenueLow: 2500, revenueHigh: 7500, profitLow: 1300, profitHigh: 5000, automation: 74, leverage: 70, scalability: 82,
+    recurring: 78, demand: 66, competition: 54, launchDays: 45, sustainability: 68, ownerHours: 14, risk: 'High', skill: 'Advanced',
+    timeToProfit: '5–9 months', acquisition: 'Sign five studios in one city, run a discounted weekday pass and measure repeat bookings.',
+    competitionLevel: 'Moderate', demandSummary: 'Two-sided local marketplace with unproven demand. Operations and studio coordination create moderate complexity.',
+    aov: 85, variableCostPct: 0.18, fulfillmentCostPct: 0.12, salesVolume: 25, customers: 12, acquisitionCost: 90, churnPct: 8, growthPct: 9, remote: false, inventory: false, noShipping: true, yearRound: true, lowMaintenance: false, lowCac: false, fastRoi: false,
+  },
+];

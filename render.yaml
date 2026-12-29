@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: cashflow-ai
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    envVars:
+      - key: DATABASE_PATH
+        value: /data/cashflow.db
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: AI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: AI_FALLBACK_MODEL
+        value: gemini-3.5-flash
+      - key: AI_MONTHLY_REQUEST_LIMIT
+        value: "500"
+    disk:
+      name: cashflow-data
+      mountPath: /data
+      sizeGB: 1
