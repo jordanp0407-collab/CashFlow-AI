@@ -1,9 +1,9 @@
-import { randomBytes } from 'node:crypto';
-import { db, newId, now, rowToIdea, saveIdea } from './db';
+import { db, newId, now, saveIdea } from './db';
 import { DEFAULT_WEIGHTS } from '../src/lib/scoring';
 import { buildChecklist } from './checklist';
 import { getIdea } from './db';
 import { SESSION_COOKIE, hashToken, jsonResponse, parseCookies, route, HttpError, type Ctx } from './router';
+import { hashPassword, verifyPassword, randomHex, newRecoveryCode as makeRecoveryCode } from './crypto';
 
 export const DEFAULT_PREFERENCES = {
   budgetMax: 1000,
@@ -28,9 +28,9 @@ export const DEFAULT_PREFERENCES = {
   savedFilters: null,
 };
 
-const hash = (value: string) => Bun.password.hash(value);
-const verify = (value: string, h: string) => Bun.password.verify(value, h);
-const newRecoveryCode = () => `CF-${randomBytes(6).toString('hex').toUpperCase().match(/.{1,4}/g)!.join('-')}`;
+const hash = (value: string) => hashPassword(value);
+const verify = (value: string, h: string) => verifyPassword(value, h);
+const newRecoveryCode = () => makeRecoveryCode();
 const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 const DEMO_EMAIL = 'demo@cashflow.ai';
 const isSecureReq = (req: Request) => req.url.startsWith('https:') || (req.headers.get('x-forwarded-proto') || '').split(',')[0].trim() === 'https';
@@ -89,15 +89,15 @@ function recordFailure(key: string) { if (loginAttempts.size > 5000) loginAttemp
 
 function publicUser(u: any) { return { id: u.id, email: u.email, name: u.name, createdAt: u.created_at }; }
 
-function createSession(userId: string, secure = false): string {
-  const token = randomBytes(32).toString('hex');
+async function createSession(userId: string, secure = false): Promise<string> {
+  const token = randomHex(32);
   const expires = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
-  db.query('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(hashToken(token), userId, expires, now());
+  await db.query('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(await hashToken(token), userId, expires, now());
   return `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 24 * 3600}${secure ? '; Secure' : ''}`;
 }
 
-function getPrefs(userId: string) {
-  const row = db.query('SELECT data, onboarded FROM preferences WHERE user_id = ?').get(userId) as any;
+async function getPrefs(userId: string) {
+  const row = await db.query('SELECT data, onboarded FROM preferences WHERE user_id = ?').get(userId) as any;
   let data: any = {};
   try { data = JSON.parse(row?.data ?? '{}'); } catch { data = {}; }
   const clean = sanitizePreferencesPatch(data);
@@ -112,15 +112,15 @@ route('POST', '/api/auth/signup', async (ctx: Ctx) => {
   if (name.length < 2) throw new HttpError('Enter your name (at least 2 characters).');
   if (!emailOk(email)) throw new HttpError('Enter a valid email address.');
   if (password.length < 8) throw new HttpError('Password must be at least 8 characters.');
-  const existing = db.query('SELECT id FROM users WHERE email = ?').get(email);
+  const existing = await db.query('SELECT id FROM users WHERE email = ?').get(email);
   if (existing) throw new HttpError('An account with this email already exists. Log in instead.', 409, 'EMAIL_EXISTS');
   const id = newId('user');
   const recoveryCode = newRecoveryCode();
   const t = now();
-  db.query('INSERT INTO users (id, email, name, password_hash, recovery_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, email, name, await hash(password), await hash(recoveryCode), t);
-  db.query('INSERT INTO preferences (user_id, data, onboarded, updated_at) VALUES (?, ?, 0, ?)').run(id, JSON.stringify(DEFAULT_PREFERENCES), t);
+  await db.query('INSERT INTO users (id, email, name, password_hash, recovery_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, email, name, await hash(password), await hash(recoveryCode), t);
+  await db.query('INSERT INTO preferences (user_id, data, onboarded, updated_at) VALUES (?, ?, 0, ?)').run(id, JSON.stringify(DEFAULT_PREFERENCES), t);
   const user = { id, email, name, created_at: t };
-  return jsonResponse({ user: publicUser(user), onboarded: false, preferences: DEFAULT_PREFERENCES, recoveryCode }, 201, { 'Set-Cookie': createSession(id, isSecureReq(ctx.req)) });
+  return jsonResponse({ user: publicUser(user), onboarded: false, preferences: DEFAULT_PREFERENCES, recoveryCode }, 201, { 'Set-Cookie': await createSession(id, isSecureReq(ctx.req)) });
 }, { auth: false });
 
 route('POST', '/api/auth/login', async (ctx: Ctx) => {
@@ -129,22 +129,22 @@ route('POST', '/api/auth/login', async (ctx: Ctx) => {
   const password = String(b.password ?? '');
   const rateKey = `login:${email}`;
   checkRate(rateKey);
-  const user = db.query('SELECT * FROM users WHERE email = ?').get(email) as any;
+  const user = await db.query('SELECT * FROM users WHERE email = ?').get(email) as any;
   if (!user || !(await verify(password, user.password_hash))) { recordFailure(rateKey); throw new HttpError('Email or password is not correct.', 401, 'LOGIN_FAILED'); }
   loginAttempts.delete(rateKey);
-  const p = getPrefs(user.id);
-  return jsonResponse({ user: publicUser(user), onboarded: p.onboarded, preferences: p.prefs }, 200, { 'Set-Cookie': createSession(user.id, isSecureReq(ctx.req)) });
+  const p = await getPrefs(user.id);
+  return jsonResponse({ user: publicUser(user), onboarded: p.onboarded, preferences: p.prefs }, 200, { 'Set-Cookie': await createSession(user.id, isSecureReq(ctx.req)) });
 }, { auth: false });
 
 route('POST', '/api/auth/logout', async (ctx: Ctx) => {
   const token = parseCookies(ctx.req)[SESSION_COOKIE];
-  if (token) db.query('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
+  if (token) await db.query('DELETE FROM sessions WHERE token_hash = ?').run(await hashToken(token));
   return jsonResponse({ ok: true }, 200, { 'Set-Cookie': `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` });
 });
 
 route('GET', '/api/auth/me', async (ctx: Ctx) => {
-  const user = db.query('SELECT * FROM users WHERE id = ?').get(ctx.user.id) as any;
-  const p = getPrefs(ctx.user.id);
+  const user = await db.query('SELECT * FROM users WHERE id = ?').get(ctx.user.id) as any;
+  const p = await getPrefs(ctx.user.id);
   return { user: publicUser(user), onboarded: p.onboarded, preferences: p.prefs };
 });
 
@@ -156,36 +156,37 @@ route('POST', '/api/auth/reset', async (ctx: Ctx) => {
   if (newPassword.length < 8) throw new HttpError('New password must be at least 8 characters.');
   const rateKey = `reset:${email}`;
   checkRate(rateKey);
-  const user = db.query('SELECT * FROM users WHERE email = ?').get(email) as any;
+  const user = await db.query('SELECT * FROM users WHERE email = ?').get(email) as any;
   if (user?.email === DEMO_EMAIL) throw new HttpError('The shared demo account password cannot be reset. Create your own account instead.', 403, 'DEMO_PROTECTED');
   if (!user || !recoveryCode || !(await verify(recoveryCode, user.recovery_hash))) { recordFailure(rateKey); throw new HttpError('Email or recovery code is not correct.', 401, 'RESET_FAILED'); }
   loginAttempts.delete(rateKey);
   const nextCode = newRecoveryCode();
-  db.query('UPDATE users SET password_hash = ?, recovery_hash = ? WHERE id = ?').run(await hash(newPassword), await hash(nextCode), user.id);
-  db.query('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+  await db.query('UPDATE users SET password_hash = ?, recovery_hash = ? WHERE id = ?').run(await hash(newPassword), await hash(nextCode), user.id);
+  await db.query('DELETE FROM sessions WHERE user_id = ?').run(user.id);
   return { ok: true, recoveryCode: nextCode, message: 'Password updated. Log in with your new password. Save the new recovery code.' };
 }, { auth: false });
 
 route('POST', '/api/auth/change-password', async (ctx: Ctx) => {
   const b = await ctx.body();
-  const user = db.query('SELECT * FROM users WHERE id = ?').get(ctx.user.id) as any;
+  const user = await db.query('SELECT * FROM users WHERE id = ?').get(ctx.user.id) as any;
   if (user?.email === DEMO_EMAIL) throw new HttpError('The shared demo account password cannot be changed. Create your own account instead.', 403, 'DEMO_PROTECTED');
   if (!(await verify(String(b.currentPassword ?? ''), user.password_hash))) throw new HttpError('Current password is not correct.', 401, 'LOGIN_FAILED');
   if (String(b.newPassword ?? '').length < 8) throw new HttpError('New password must be at least 8 characters.');
-  db.query('UPDATE users SET password_hash = ? WHERE id = ?').run(await hash(String(b.newPassword)), ctx.user.id);
+  await db.query('UPDATE users SET password_hash = ? WHERE id = ?').run(await hash(String(b.newPassword)), ctx.user.id);
   const currentToken = parseCookies(ctx.req)[SESSION_COOKIE] || '';
-  db.query('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(ctx.user.id, currentToken ? hashToken(currentToken) : '');
+  const currentHash = currentToken ? await hashToken(currentToken) : '';
+  await db.query('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(ctx.user.id, currentHash);
   return { ok: true, message: 'Password changed. Other sessions were signed out.' };
 });
 
 route('PUT', '/api/preferences', async (ctx: Ctx) => {
   const b = await ctx.body();
-  const current = getPrefs(ctx.user.id);
+  const current = await getPrefs(ctx.user.id);
   const incoming = b?.data && typeof b.data === 'object' ? b.data : {};
   const patch = sanitizePreferencesPatch(incoming);
   const merged = { ...current.prefs, ...patch, weights: { ...current.prefs.weights, ...(patch.weights ?? {}) } };
   const onboarded = typeof b.onboarded === 'boolean' ? b.onboarded : current.onboarded;
-  db.query(`INSERT INTO preferences (user_id, data, onboarded, updated_at) VALUES (?, ?, ?, ?)
+  await db.query(`INSERT INTO preferences (user_id, data, onboarded, updated_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, onboarded = excluded.onboarded, updated_at = excluded.updated_at`)
     .run(ctx.user.id, JSON.stringify(merged), onboarded ? 1 : 0, now());
   return { preferences: merged, onboarded };
@@ -195,24 +196,31 @@ route('PUT', '/api/profile', async (ctx: Ctx) => {
   const b = await ctx.body();
   const name = String(b.name ?? '').trim();
   if (name.length < 2) throw new HttpError('Name must be at least 2 characters.');
-  db.query('UPDATE users SET name = ? WHERE id = ?').run(name.slice(0, 80), ctx.user.id);
+  await db.query('UPDATE users SET name = ? WHERE id = ?').run(name.slice(0, 80), ctx.user.id);
   return { user: { ...ctx.user, name: name.slice(0, 80) } };
 });
 
 export async function ensureDemoUser() {
   const email = 'demo@cashflow.ai';
-  let user = db.query('SELECT * FROM users WHERE email = ?').get(email) as any;
+  let user = await db.query('SELECT * FROM users WHERE email = ?').get(email) as any;
   if (!user) {
     const id = newId('user');
     const t = now();
-    db.query('INSERT INTO users (id, email, name, password_hash, recovery_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    await db.query('INSERT INTO users (id, email, name, password_hash, recovery_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(id, email, 'Demo Entrepreneur', await hash('demo1234'), await hash('CF-DEMO-2026'), t);
+    // The demo user may have been created by another request in parallel.
+    user = await db.query('SELECT * FROM users WHERE email = ?').get(email) as any;
+    if (!user) return user;
+  }
+  const prefRow = await db.query('SELECT user_id FROM preferences WHERE user_id = ?').get(user.id);
+  if (!prefRow) {
+    const t = now();
     const prefs = { ...DEFAULT_PREFERENCES, notes: 'Demo account. Explore the sample saved ideas and one active project, then create your own.' };
-    db.query('INSERT INTO preferences (user_id, data, onboarded, updated_at) VALUES (?, ?, 1, ?)').run(id, JSON.stringify(prefs), t);
-    user = db.query('SELECT * FROM users WHERE email = ?').get(email) as any;
+    await db.query('INSERT INTO preferences (user_id, data, onboarded, updated_at) VALUES (?, ?, 1, ?)').run(user.id, JSON.stringify(prefs), t);
     const demoSaves = ['ai-dental-receptionist', 'digital-bike-shop-templates', 'svc-plumbing-dispatch'];
-    for (const ideaId of demoSaves) db.query('INSERT OR IGNORE INTO saved_ideas (user_id, idea_id, created_at) VALUES (?, ?, ?)').run(id, ideaId, t);
-    const idea = getIdea('ai-dental-receptionist', id);
+    for (const ideaId of demoSaves) await db.query('INSERT OR IGNORE INTO saved_ideas (user_id, idea_id, created_at) VALUES (?, ?, ?)').run(user.id, ideaId, t);
+    const existingProject = await db.query('SELECT id FROM projects WHERE owner_id = ? LIMIT 1').get(user.id);
+    const idea = !existingProject ? await getIdea('ai-dental-receptionist', user.id) : null;
     if (idea) {
       const phases = buildChecklist(idea);
       const checklist: Record<string, boolean> = {};
@@ -222,7 +230,7 @@ export async function ensureDemoUser() {
         ideaId: idea.id, ideaName: idea.name, name: idea.name, description: idea.description, status: 'Validating', launchDate: new Date(Date.now() + 21 * 86400000).toISOString().slice(0, 10),
         notes: 'Demo project: five dental offices contacted. Two discovery calls booked for next week.', checklist, createdAt: t, updatedAt: t,
       };
-      db.query('INSERT INTO projects (id, owner_id, idea_id, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(projectId, id, idea.id, JSON.stringify(projectData), t, t);
+      await db.query('INSERT INTO projects (id, owner_id, idea_id, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(projectId, user.id, idea.id, JSON.stringify(projectData), t, t);
       const tasks = [
         { title: 'Interview five dental office managers', description: 'Ask about missed calls, front-desk workload and current phone handling.', assignee: 'Owner', priority: 'High', status: 'in_progress', dueIn: 2 },
         { title: 'Mystery-shop three AI receptionist providers', description: 'Record price, setup time and what is included. Save public sources.', assignee: 'Owner', priority: 'Medium', status: 'done', dueIn: 1 },
@@ -233,7 +241,7 @@ export async function ensureDemoUser() {
       for (const task of tasks) {
         const tid = newId('task');
         const data = { id: tid, projectId, title: task.title, description: task.description, assignee: task.assignee, deadline: new Date(Date.now() + task.dueIn * 86400000).toISOString().slice(0, 10), status: task.status, priority: task.priority, createdAt: t };
-        db.query('INSERT INTO tasks (id, project_id, owner_id, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(tid, projectId, id, JSON.stringify(data), t, t);
+        await db.query('INSERT INTO tasks (id, project_id, owner_id, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(tid, projectId, user.id, JSON.stringify(data), t, t);
       }
     }
   }

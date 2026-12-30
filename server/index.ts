@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { join, normalize, extname, sep } from 'node:path';
 import { dispatch } from './router';
+import { initLocalDb } from './db-local';
 import './routes-auth';
 import { ensureDemoUser } from './routes-auth';
 import './routes-ideas';
@@ -10,6 +11,7 @@ import './routes-strategy';
 import './routes-ai';
 import { aiConfig } from './ai-core';
 
+await initLocalDb();
 await ensureDemoUser();
 
 // Hosts set PORT. Local .env uses APP_PORT so the desktop shell PORT cannot clash.

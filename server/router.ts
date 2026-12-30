@@ -1,4 +1,5 @@
 import { db } from './db';
+import { sha256Hex } from './crypto';
 
 export interface AuthUser { id: string; email: string; name: string }
 export interface Ctx {
@@ -39,19 +40,18 @@ export function parseCookies(req: Request): Record<string, string> {
 
 export const SESSION_COOKIE = 'cf_session';
 
-export function hashToken(token: string): string {
-  const hasher = new Bun.CryptoHasher('sha256');
-  hasher.update(token);
-  return hasher.digest('hex');
+export async function hashToken(token: string): Promise<string> {
+  return sha256Hex(token);
 }
 
-export function getAuthUser(req: Request): AuthUser | null {
+export async function getAuthUser(req: Request): Promise<AuthUser | null> {
   const token = parseCookies(req)[SESSION_COOKIE];
   if (!token) return null;
-  const row = db.query(`SELECT u.id, u.email, u.name, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(hashToken(token)) as any;
+  const tokenHash = await hashToken(token);
+  const row = await db.query(`SELECT u.id, u.email, u.name, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(tokenHash) as any;
   if (!row) return null;
   if (new Date(row.expires_at).getTime() < Date.now()) {
-    db.query('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
+    await db.query('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
     return null;
   }
   return { id: row.id, email: row.email, name: row.name };
@@ -74,7 +74,7 @@ export async function dispatch(req: Request): Promise<Response> {
         else if (seg !== pathSegs[i]) { matched = false; break; }
       }
       if (!matched) continue;
-      const user = getAuthUser(req);
+      const user = await getAuthUser(req);
       if (r.auth && !user) throw new HttpError('Please log in to continue.', 401, 'UNAUTHENTICATED');
       let cachedBody: any;
       const ctx: Ctx = {

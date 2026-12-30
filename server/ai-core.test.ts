@@ -1,6 +1,9 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { db } from './db';
+import { initLocalDb } from './db-local';
 import { AIError, callAi } from './ai-core';
+
+await initLocalDb();
 
 const TEST_USER_ID = 'test-user-gemini-retry';
 const originalFetch = globalThis.fetch;
@@ -30,31 +33,31 @@ function mockFetch(handler: (url: string) => Response) {
   }) as any;
 }
 
-function clearTestUsage() {
-  db.query('DELETE FROM ai_usage WHERE user_id = ?').run(TEST_USER_ID);
+async function clearTestUsage() {
+  await db.query('DELETE FROM ai_usage WHERE user_id = ?').run(TEST_USER_ID);
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   process.env.GEMINI_API_KEY = 'test-gemini-key';
   process.env.AI_MODEL = 'gemini-3.5-flash-lite';
   process.env.AI_FALLBACK_MODEL = 'gemini-3.5-flash';
   process.env.AI_MONTHLY_REQUEST_LIMIT = '1000';
   calls = [];
-  clearTestUsage();
+  await clearTestUsage();
 });
 
-afterEach(() => {
+afterEach(async () => {
   globalThis.fetch = originalFetch;
-  clearTestUsage();
+  await clearTestUsage();
 });
 
-afterAll(() => {
+afterAll(async () => {
   for (const key of ENV_KEYS) {
     const value = savedEnv[key];
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
-  clearTestUsage();
+  await clearTestUsage();
 });
 
 describe('Gemini retry and fallback', () => {
@@ -97,7 +100,7 @@ describe('Gemini retry and fallback', () => {
     expect(calls[2].headers['x-goog-api-key']).toBe('test-gemini-key');
     expect(elapsed).toBeGreaterThanOrEqual(900);
 
-    const usageRow = db.query('SELECT model, prompt_tokens, completion_tokens FROM ai_usage WHERE user_id = ? AND feature = ?').get(TEST_USER_ID, 'test_fallback') as any;
+    const usageRow = await db.query('SELECT model, prompt_tokens, completion_tokens FROM ai_usage WHERE user_id = ? AND feature = ?').get(TEST_USER_ID, 'test_fallback') as any;
     expect(usageRow?.model).toBe('gemini-3.5-flash');
     expect(Number(usageRow?.prompt_tokens)).toBe(5);
     expect(Number(usageRow?.completion_tokens)).toBe(6);
@@ -118,7 +121,7 @@ describe('Gemini retry and fallback', () => {
     expect(error.code).toBe('AI_BUSY');
     expect(error.message).toContain('gemini-3.5-flash-lite and gemini-3.5-flash');
     expect(calls.map((c) => modelFromUrl(c.url))).toEqual(['gemini-3.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash']);
-    const usageCount = db.query('SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND feature = ?').get(TEST_USER_ID, 'test_busy') as any;
+    const usageCount = await db.query('SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND feature = ?').get(TEST_USER_ID, 'test_busy') as any;
     expect(Number(usageCount?.n)).toBe(0);
   });
 

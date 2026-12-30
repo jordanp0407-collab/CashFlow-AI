@@ -1,4 +1,5 @@
 import { db, newId, now } from './db';
+import { envGet } from './env';
 
 export class AIError extends Error {
   status: number;
@@ -11,23 +12,22 @@ export class AIError extends Error {
 }
 
 export interface AiMessage { role: 'system' | 'user' | 'assistant'; content: string }
-
 export function aiConfig() {
-  const apiKey = process.env.GEMINI_API_KEY || '';
+  const apiKey = envGet('GEMINI_API_KEY') || '';
   return {
     configured: Boolean(apiKey),
     apiKey,
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    model: process.env.AI_MODEL || 'gemini-3.5-flash-lite',
-    fallbackModel: process.env.AI_FALLBACK_MODEL?.trim() || 'gemini-3.5-flash',
-    researchConfigured: Boolean(process.env.TAVILY_API_KEY),
-    monthlyLimit: Math.max(1, Number(process.env.AI_MONTHLY_REQUEST_LIMIT) || 500),
+    model: envGet('AI_MODEL') || 'gemini-3.5-flash-lite',
+    fallbackModel: envGet('AI_FALLBACK_MODEL')?.trim() || 'gemini-3.5-flash',
+    researchConfigured: Boolean(envGet('TAVILY_API_KEY')),
+    monthlyLimit: Math.max(1, Number(envGet('AI_MONTHLY_REQUEST_LIMIT')) || 500),
   };
 }
 
-export function publicAiStatus(userId?: string) {
+export async function publicAiStatus(userId?: string) {
   const cfg = aiConfig();
-  const usage = userId ? getMonthlyUsage(userId) : 0;
+  const usage = userId ? await getMonthlyUsage(userId) : 0;
   return {
     configured: cfg.configured,
     model: cfg.model,
@@ -35,37 +35,37 @@ export function publicAiStatus(userId?: string) {
     researchConfigured: cfg.researchConfigured,
     monthlyLimit: cfg.monthlyLimit,
     monthlyUsed: usage,
-    setupMessage: cfg.configured ? null : 'AI is not configured. Add GEMINI_API_KEY to the server .env file, then restart the app.',
+    setupMessage: cfg.configured ? null : 'AI is not configured. Add GEMINI_API_KEY to the server settings, then retry.',
   };
 }
 
-export function getMonthlyUsage(userId: string): number {
+export async function getMonthlyUsage(userId: string): Promise<number> {
   const start = new Date();
   start.setUTCDate(1);
   start.setUTCHours(0, 0, 0, 0);
-  const row = db.query('SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND created_at >= ?').get(userId, start.toISOString()) as any;
+  const row = await db.query('SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND created_at >= ?').get(userId, start.toISOString()) as any;
   return Number(row?.n ?? 0);
 }
 
-export function totalUsage(userId: string) {
-  const row = db.query('SELECT COUNT(*) AS requests, COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, COALESCE(SUM(completion_tokens), 0) AS completion_tokens FROM ai_usage WHERE user_id = ?').get(userId) as any;
+export async function totalUsage(userId: string) {
+  const row = await db.query('SELECT COUNT(*) AS requests, COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, COALESCE(SUM(completion_tokens), 0) AS completion_tokens FROM ai_usage WHERE user_id = ?').get(userId) as any;
   return { requests: Number(row.requests), promptTokens: Number(row.prompt_tokens), completionTokens: Number(row.completion_tokens) };
 }
 
-export function ensureAiReady(userId: string) {
+export async function ensureAiReady(userId: string) {
   const cfg = aiConfig();
   if (!cfg.configured) {
-    throw new AIError('AI is not configured. Add GEMINI_API_KEY to the server .env file and restart the app. No request was sent.', 503, 'AI_NOT_CONFIGURED');
+    throw new AIError('AI is not configured. Add GEMINI_API_KEY to the server settings and retry. No request was sent.', 503, 'AI_NOT_CONFIGURED');
   }
-  const used = getMonthlyUsage(userId);
+  const used = await getMonthlyUsage(userId);
   if (used >= cfg.monthlyLimit) {
-    throw new AIError(`Monthly AI request limit reached (${used}/${cfg.monthlyLimit}). Raise AI_MONTHLY_REQUEST_LIMIT in the server .env or wait until next month.`, 429, 'AI_QUOTA_EXCEEDED');
+    throw new AIError(`Monthly AI request limit reached (${used}/${cfg.monthlyLimit}). Raise AI_MONTHLY_REQUEST_LIMIT or wait until next month.`, 429, 'AI_QUOTA_EXCEEDED');
   }
   return cfg;
 }
 
-export function recordAiUsage(userId: string, feature: string, model: string, usage?: { prompt_tokens?: number; completion_tokens?: number }) {
-  db.query('INSERT INTO ai_usage (id, user_id, feature, model, prompt_tokens, completion_tokens, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+export async function recordAiUsage(userId: string, feature: string, model: string, usage?: { prompt_tokens?: number; completion_tokens?: number }) {
+  await db.query('INSERT INTO ai_usage (id, user_id, feature, model, prompt_tokens, completion_tokens, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(newId('use'), userId, feature, model, Number(usage?.prompt_tokens ?? 0), Number(usage?.completion_tokens ?? 0), now());
 }
 
@@ -77,7 +77,7 @@ export async function callAi(
   messages: AiMessage[],
   options: { maxTokens?: number; temperature?: number; json?: boolean; signal?: AbortSignal; userId: string; feature: string; model?: string },
 ): Promise<{ content: string; model: string; usage: { prompt_tokens?: number; completion_tokens?: number } }> {
-  const cfg = ensureAiReady(options.userId);
+  const cfg = await ensureAiReady(options.userId);
   const model = options.model || cfg.model;
   const fallbackModel = cfg.fallbackModel && cfg.fallbackModel !== model ? cfg.fallbackModel : '';
   const attempts: { model: string; delayMs: number }[] = [{ model, delayMs: 0 }, { model, delayMs: 700 }];
@@ -123,7 +123,7 @@ export async function callAi(
         }
         if (res.status === 401 || res.status === 403 || (res.status === 400 && /API_KEY_INVALID|api key not valid/i.test(providerMessage))) throw new AIError(`Google Gemini rejected the API key. Check GEMINI_API_KEY on the server. Provider message: ${providerMessage}`, 502, 'AI_AUTH');
         if (res.status === 429) throw new AIError('Google Gemini rate-limited the request. Wait a moment and retry.', 429, 'AI_RATE_LIMIT');
-        if ((res.status === 400 || res.status === 404) && /model/i.test(providerMessage)) throw new AIError(`Google Gemini rejected the model "${attempt.model}". Check AI_MODEL in .env. Provider message: ${providerMessage}`, 502, 'AI_MODEL');
+        if ((res.status === 400 || res.status === 404) && /model/i.test(providerMessage)) throw new AIError(`Google Gemini rejected the model "${attempt.model}". Check AI_MODEL in settings. Provider message: ${providerMessage}`, 502, 'AI_MODEL');
         throw new AIError(`Google Gemini error (${res.status}): ${providerMessage}`, 502, 'AI_PROVIDER');
       }
       success = { body, model: attempt.model };
@@ -139,7 +139,7 @@ export async function callAi(
     }
     const usage = { prompt_tokens: body?.usageMetadata?.promptTokenCount ?? 0, completion_tokens: body?.usageMetadata?.candidatesTokenCount ?? 0 };
     const responseModel = String(body?.model || success.model).replace(/^models\//, '');
-    recordAiUsage(options.userId, options.feature, responseModel, usage);
+    await recordAiUsage(options.userId, options.feature, responseModel, usage);
     return { content, model: responseModel, usage };
   } catch (err: any) {
     if (err instanceof AIError) throw err;

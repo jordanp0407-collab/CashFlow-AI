@@ -11,15 +11,15 @@ function shapePlan(row: any, idea: any) {
   return { id: row.id, ideaId: row.idea_id, title: row.title, sections, ideaName: idea?.name ?? 'Unknown business', idea, createdAt: row.created_at, updatedAt: row.updated_at };
 }
 
-function getPlanWithIdea(id: string, userId: string) {
-  const row = getPlanRow(id, userId) as any;
+async function getPlanWithIdea(id: string, userId: string) {
+  const row = await getPlanRow(id, userId) as any;
   if (!row) throw new HttpError('Business plan not found.', 404, 'NOT_FOUND');
-  const idea = getIdea(row.idea_id, userId);
+  const idea = await getIdea(row.idea_id, userId);
   return { row, idea, plan: shapePlan(row, idea) };
 }
 
 route('GET', '/api/plans', async (ctx: Ctx) => {
-  const rows = db.query('SELECT p.id, p.idea_id, p.title, p.created_at, p.updated_at, p.data, i.data AS idea_data FROM plans p LEFT JOIN ideas i ON i.id = p.idea_id WHERE p.owner_id = ? ORDER BY p.updated_at DESC').all(ctx.user.id) as any[];
+  const rows = await db.query('SELECT p.id, p.idea_id, p.title, p.created_at, p.updated_at, p.data, i.data AS idea_data FROM plans p LEFT JOIN ideas i ON i.id = p.idea_id WHERE p.owner_id = ? ORDER BY p.updated_at DESC').all(ctx.user.id) as any[];
   return {
     plans: rows.map((r) => {
       const sections = JSON.parse(r.data);
@@ -30,16 +30,16 @@ route('GET', '/api/plans', async (ctx: Ctx) => {
 });
 
 route('GET', '/api/plans/:id', async (ctx: Ctx) => {
-  const { plan } = getPlanWithIdea(ctx.params.id, ctx.user.id);
+  const { plan } = await getPlanWithIdea(ctx.params.id, ctx.user.id);
   return { plan };
 });
 
 route('POST', '/api/plans', async (ctx: Ctx) => {
   const b = await ctx.body();
-  const idea = getIdea(String(b.ideaId ?? ''), ctx.user.id);
+  const idea = await getIdea(String(b.ideaId ?? ''), ctx.user.id);
   if (!idea) throw new HttpError('Business opportunity not found.', 404, 'NOT_FOUND');
   const mode = b.mode === 'template' ? 'template' : 'ai';
-  const existing = db.query('SELECT * FROM plans WHERE owner_id = ? AND idea_id = ? ORDER BY updated_at DESC LIMIT 1').get(ctx.user.id, idea.id) as any;
+  const existing = await db.query('SELECT * FROM plans WHERE owner_id = ? AND idea_id = ? ORDER BY updated_at DESC LIMIT 1').get(ctx.user.id, idea.id) as any;
   if (existing && !(mode === 'template' && b.overwrite === true)) {
     return { plan: shapePlan(existing, idea), existing: true };
   }
@@ -49,23 +49,23 @@ route('POST', '/api/plans', async (ctx: Ctx) => {
   } else if (existing) {
     sections = JSON.parse(existing.data);
   }
-  const plan = savePlan(ctx.user.id, idea.id, `${idea.name} — Business Plan`, sections);
-  const row = getPlanRow(plan.id, ctx.user.id) as any;
+  const plan = await savePlan(ctx.user.id, idea.id, `${idea.name} — Business Plan`, sections);
+  const row = await getPlanRow(plan.id, ctx.user.id) as any;
   return { plan: shapePlan(row, idea), existing: false };
 });
 
 route('POST', '/api/plans/:id/generate-template', async (ctx: Ctx) => {
-  const { idea, plan } = getPlanWithIdea(ctx.params.id, ctx.user.id);
+  const { idea, plan } = await getPlanWithIdea(ctx.params.id, ctx.user.id);
   if (!idea) throw new HttpError('The linked business no longer exists.', 404, 'NOT_FOUND');
   const sections = templatePlan(idea);
-  const saved = savePlan(ctx.user.id, idea.id, plan.title, sections.map((s) => ({ ...s, updatedAt: now() })));
-  const row = getPlanRow(saved.id, ctx.user.id) as any;
+  const saved = await savePlan(ctx.user.id, idea.id, plan.title, sections.map((s) => ({ ...s, updatedAt: now() })));
+  const row = await getPlanRow(saved.id, ctx.user.id) as any;
   return { plan: shapePlan(row, idea) };
 });
 
 route('POST', '/api/plans/:id/generate-chapter', async (ctx: Ctx) => {
-  ensureAiReady(ctx.user.id);
-  const { idea, plan } = getPlanWithIdea(ctx.params.id, ctx.user.id);
+  await ensureAiReady(ctx.user.id);
+  const { idea, plan } = await getPlanWithIdea(ctx.params.id, ctx.user.id);
   if (!idea) throw new HttpError('The linked business no longer exists.', 404, 'NOT_FOUND');
   const b = await ctx.body();
   const chapterNumber = Math.round(Number(b.chapterNumber));
@@ -79,13 +79,13 @@ route('POST', '/api/plans/:id/generate-chapter', async (ctx: Ctx) => {
     throw new AIError((err as Error).message || 'Could not generate this chapter. Retry.', 502, 'AI_PLAN');
   }
   const sections = [...plan.sections.filter((s: any) => s.chapterNumber !== chapterNumber), { chapterNumber, title: chapterTitle(chapterNumber), content, source: 'ai', updatedAt: now() }];
-  const saved = savePlan(ctx.user.id, idea.id, plan.title, sections);
-  const row = getPlanRow(saved.id, ctx.user.id) as any;
+  const saved = await savePlan(ctx.user.id, idea.id, plan.title, sections);
+  const row = await getPlanRow(saved.id, ctx.user.id) as any;
   return { plan: shapePlan(row, idea), chapterNumber };
 });
 
 route('PATCH', '/api/plans/:id', async (ctx: Ctx) => {
-  const { idea, plan, row } = getPlanWithIdea(ctx.params.id, ctx.user.id);
+  const { idea, plan, row } = await getPlanWithIdea(ctx.params.id, ctx.user.id);
   const b = await ctx.body();
   const title = b.title ? String(b.title).slice(0, 180) : plan.title;
   let sections = plan.sections;
@@ -103,13 +103,13 @@ route('PATCH', '/api/plans/:id', async (ctx: Ctx) => {
       return existing ?? { chapterNumber: c.chapterNumber, title: c.title, content: '', source: 'template', updatedAt: now() };
     }).filter((s) => s.content.trim().length > 0);
   }
-  db.query('UPDATE plans SET title = ?, data = ?, updated_at = ? WHERE id = ? AND owner_id = ?').run(title, JSON.stringify(sections), now(), row.id, ctx.user.id);
-  const fresh = getPlanWithIdea(row.id, ctx.user.id);
+  await db.query('UPDATE plans SET title = ?, data = ?, updated_at = ? WHERE id = ? AND owner_id = ?').run(title, JSON.stringify(sections), now(), row.id, ctx.user.id);
+  const fresh = await getPlanWithIdea(row.id, ctx.user.id);
   return { plan: fresh.plan };
 });
 
 route('DELETE', '/api/plans/:id', async (ctx: Ctx) => {
-  const res = db.query('DELETE FROM plans WHERE id = ? AND owner_id = ?').run(ctx.params.id, ctx.user.id);
+  const res = await db.query('DELETE FROM plans WHERE id = ? AND owner_id = ?').run(ctx.params.id, ctx.user.id);
   if (res.changes === 0) throw new HttpError('Business plan not found.', 404, 'NOT_FOUND');
   return { ok: true };
 });
